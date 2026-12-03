@@ -1,0 +1,30 @@
+# ---- Maven 构建产物 ----
+target/
+*.class
+*.jar
+*.war
+*.jar.original
+!.mvn/wrapper/maven-wrapper.jar
+
+# ---- 依赖与构建 ----
+node_modules/
+dist/
+build/out/
+*.log
+
+# ---- 系统与 IDE ----
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.iml
+*.ipr
+*.iws
+.classpath
+.project
+.settings/
+
+# ---- 备份快照（本地保留，不入库）----
+*-backup-*/
+*.bak
+*~

@@ -1,0 +1,27 @@
+sequenceDiagram
+    autonumber
+    actor M as 测试经理
+    participant F as Workbench 前端
+    participant C as DashboardController
+    participant S as DashboardService
+    participant DB as JdbcTemplate / H2
+
+    M->>F: 打开工作台（默认「质量看板」）
+    F->>C: GET /api/dashboard
+    C->>S: load()
+    S->>DB: count(*) from zk_feature
+    S->>DB: count(*) from zk_test_case / where status='APPROVED'
+    S->>DB: count(*) from zk_test_plan / where status='RUNNING'
+    S->>DB: count(*) from zk_plan_case where result in (PASS,FAIL,BLOCK) / result='PASS'
+    S->>DB: count(*) from zk_defect / 非 Closed,Rejected / Blocker 且活跃
+    S->>DB: select 二级特性 left join 用例 left join 计划用例 group by 特性
+    S->>DB: select state, count(*) from zk_defect group by state
+    S->>DB: select result, count(*) from zk_plan_case group by result
+    S->>DB: select 最近 10 条 executed_at 倒序流水
+    DB-->>S: 各结果集
+    S->>S: 组装 DashboardData（Overview/覆盖/分布/流水）
+    S-->>C: DashboardData
+    C-->>F: ApiResponse(0, data)
+    F-->>M: 渲染 4 个 KPI 卡 + 特性覆盖条 + 缺陷/结论分布 + 执行流水
+
+    Note over S,DB: 全部为 SQL 聚合，不把明细加载进 JVM；<br/>一次请求返回整屏数据，避免前端 N 次串行请求

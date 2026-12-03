@@ -1,0 +1,48 @@
+sequenceDiagram
+    autonumber
+    actor M as 测试经理
+    participant F as Workbench 前端
+    participant C as ReportController
+    participant R as ReportService
+    participant DB as JdbcTemplate / H2
+
+    M->>F: 在计划页点击「生成测试报告」
+    F->>C: POST /api/reports/plans/{planId}
+    C->>R: generate(planId)
+    R->>DB: select name from zk_test_plan where id = ?
+    DB-->>R: planName（不存在则 404）
+
+    R->>DB: select 计划用例明细 join zk_test_case join zk_feature
+    DB-->>R: 全量用例结论（PASS/FAIL/BLOCK/NOT_EXECUTED）
+    R->>DB: select 缺陷明细 where plan_id = ?
+    DB-->>R: 缺陷编号/级别/状态
+
+    R->>R: 统计 passed / failed / blocked / notExecuted / passRate
+    R->>R: 判定活跃缺陷数 active 与是否存在活跃 Blocker
+
+    alt 已执行用例数为 0
+        R-->>C: BizException(计划尚未执行任何用例)
+        C-->>F: ApiResponse(400)
+        F-->>M: toast 提示
+    else 存在活跃 Blocker，或全部用例阻塞
+        R->>R: verdict = FAIL
+        R->>DB: insert zk_test_report(verdict='FAIL', 统计快照)
+    else 存在失败用例或活跃缺陷
+        R->>R: verdict = CONDITIONAL_PASS
+        R->>DB: insert zk_test_report(verdict='CONDITIONAL_PASS', 统计快照)
+    else 全部通过且无活跃缺陷
+        R->>R: verdict = PASS
+        R->>DB: insert zk_test_report(verdict='PASS', 统计快照)
+    end
+
+    R-->>C: reportId
+    C-->>F: ApiResponse(0, reportId)
+    F->>C: GET /api/reports/{id}
+    C->>R: get(id)
+    R->>DB: select 报告快照 + 失败/阻塞用例 + 关联缺陷
+    DB-->>R: 只读快照
+    R-->>C: ReportView
+    C-->>F: ApiResponse(0, ReportView)
+    F-->>M: 渲染结论文档（结论徽标 + KPI + 风险项 + 关联缺陷）
+
+    Note over R,DB: 报告生成即快照落库：后续用例或缺陷变化不会篡改历史报告，<br/>满足版本发布审计要求

@@ -1,0 +1,52 @@
+sequenceDiagram
+    autonumber
+    actor U as 测试工程师
+    participant F as Workbench 前端
+    participant C as ExecuteController
+    participant P as TestPlanService
+    participant DB as JdbcTemplate / H2
+
+    U->>F: 新建执行计划（名称 / 起止日期 / 负责人）
+    F->>C: POST /api/execute/plans
+    C->>P: create(PlanRequest)
+    P->>P: 校验 endDate >= startDate
+    P->>DB: insert zk_test_plan(status=RUNNING)
+    P-->>C: planId
+    C-->>F: ApiResponse(0, planId)
+
+    U->>F: 点击「从设计导入用例」，勾选用例
+    F->>C: POST /api/execute/plans/{planId}/cases
+    C->>P: importCases(planId, caseIds, owner)
+    P->>DB: select status from zk_test_plan where id = ?
+    alt 计划不存在
+        P-->>C: BizException(404 执行计划不存在)
+        C-->>F: ApiResponse(404)
+    else 计划已关闭
+        P-->>C: BizException(计划已关闭)
+        C-->>F: ApiResponse(400)
+    else 计划进行中
+        loop 每一条所选用例
+            P->>DB: select name, status from zk_test_case
+            alt 用例未评审通过
+                P-->>C: BizException(尚未评审通过)
+                Note over P,DB: @Transactional 整体回滚
+                C-->>F: ApiResponse(400)
+            else 已评审
+                P->>DB: select count(*) from zk_plan_case（去重判断）
+                alt 已在本计划中
+                    P->>P: 跳过（幂等）
+                else 首次导入
+                    P->>DB: insert zk_plan_case(result=NOT_EXECUTED, owner)
+                end
+            end
+        end
+        P-->>C: imported（实际新增条数）
+        C-->>F: ApiResponse(0, imported)
+    end
+
+    U->>F: 修改某行执行人下拉框
+    F->>C: POST .../cases/{planCaseId}/assign {owner}
+    C->>P: assign(planId, planCaseId, owner)
+    P->>DB: update zk_plan_case set owner = ?
+    C-->>F: ApiResponse(0)
+    F-->>U: 计划进度条与统计实时刷新

@@ -1,0 +1,40 @@
+sequenceDiagram
+    autonumber
+    actor U as 测试工程师
+    participant F as Workbench 前端
+    participant C as DesignController
+    participant S as TestCaseService
+    participant FS as FeatureService
+    participant DB as JdbcTemplate / H2
+
+    U->>F: 打开「测试设计」，选择 FC 特性
+    F->>C: GET /api/design/features
+    C->>FS: tree()
+    FS->>DB: select * from zk_feature / group by feature_id,status
+    DB-->>FS: 特性行 + 用例计数
+    FS-->>C: List<FeatureNode>（树 + Stats）
+    C-->>F: ApiResponse<List<FeatureNode>>
+
+    U->>F: 点击「新增用例」，填写名称/优先级/步骤
+    F->>C: POST /api/design/cases
+    C->>S: create(CaseRequest)
+    S->>FS: typeOf(featureId)
+    FS->>DB: select type from zk_feature where id = ?
+    DB-->>FS: FC
+    FS-->>S: "FC"
+    S->>S: 校验：必须挂 FC / 至少一步骤 / 优先级 P0-P3
+    S->>DB: insert zk_test_case(status=DRAFT)
+    loop 每个步骤
+        S->>DB: insert zk_case_step(step_no, action, expected)
+    end
+    S-->>C: caseId
+    C-->>F: ApiResponse(0, caseId)
+    F-->>U: 用例出现在列表中，状态「草稿」
+
+    U->>F: 点击「评审通过」
+    F->>C: POST /api/design/cases/{id}/approve
+    C->>S: approve(id)
+    S->>DB: update zk_test_case set status='APPROVED'
+    S-->>C: void
+    C-->>F: ApiResponse(0)
+    F-->>U: 状态变为「已评审」，此时才允许进入执行

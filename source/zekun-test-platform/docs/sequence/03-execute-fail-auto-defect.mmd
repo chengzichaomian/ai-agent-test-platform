@@ -1,0 +1,39 @@
+sequenceDiagram
+    autonumber
+    actor U as 测试工程师
+    participant F as Workbench 前端
+    participant C as ExecuteController
+    participant E as CaseExecuteService
+    participant P as TestPlanService
+    participant D as DefectService
+    participant DB as JdbcTemplate / H2
+
+    U->>F: 点击「失败」，填写失败现象
+    F->>C: POST /api/execute/plans/{planId}/cases/{planCaseId}/result
+    Note right of F: {"result":"FAIL","remark":"..."}
+    C->>E: submit(planId, planCaseId, req)
+    E->>P: requireRunning(planId)
+    P->>DB: select status from zk_test_plan where id = ?
+    DB-->>P: RUNNING
+    P-->>E: OK（否则抛「计划已关闭」）
+    E->>E: CaseResult.of(request.result()) 枚举校验
+    E->>DB: select pc.case_id, c.name from zk_plan_case join zk_test_case
+    DB-->>E: caseId / caseName
+    E->>D: raiseIfAbsent(planId, planCaseId, caseId, caseName, remark)
+    D->>DB: select no, state from zk_defect where plan_case_id = ?
+    alt 已存在活跃缺陷（未关闭且未拒绝）
+        DB-->>D: ZK-0002 / Fixed
+        D-->>E: 复用 ZK-0002
+    else 首次失败或旧缺陷均已关闭
+        D->>DB: select max(cast(substring(no,4) as int)) from zk_defect
+        D->>D: 生成缺陷号 ZK-000N
+        D->>DB: insert zk_defect(state=Open, severity=Major)
+        D->>DB: insert zk_defect_history(null -> Open)
+        D-->>E: ZK-000N
+    end
+    E->>DB: update zk_plan_case set result='FAIL', remark, executed_by, executed_at, defect_no
+    E-->>C: defectNo
+    C-->>F: ApiResponse(0, "ZK-000N")
+    F-->>U: 行内显示「失败」标签 + 缺陷号，可在缺陷管理中跟进
+
+    Note over E,DB: 整段处于同一个 @Transactional 事务：<br/>提单失败则执行结果也不会落库，避免“失败无缺陷”的孤儿数据

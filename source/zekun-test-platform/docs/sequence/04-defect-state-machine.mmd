@@ -1,0 +1,34 @@
+sequenceDiagram
+    autonumber
+    actor U as 测试 / 开发工程师
+    participant F as Workbench 前端
+    participant C as DefectController
+    participant D as DefectService
+    participant SM as DefectStateMachine
+    participant DB as JdbcTemplate / H2
+
+    U->>F: 在缺陷卡片上选择目标状态
+    F->>F: 下拉项来自服务端 nextStates（前端不硬编码规则）
+    F->>C: POST /api/defects/{id}/transit
+    Note right of F: {"targetState":"Fixed","comment":"..."}
+
+    C->>D: transit(id, targetState, comment, assignee)
+    D->>DB: select d.*, c.name from zk_defect d left join zk_test_case c
+    DB-->>D: 当前状态 Accepted
+    D->>DB: select * from zk_defect_history where defect_id = ?
+    D->>SM: canTransit("Accepted", "Fixed")
+    SM-->>D: true
+
+    alt 非法跳转（例如 Open -> Regression Test）
+        D-->>C: BizException(不允许的流转，当前允许：...)
+        C-->>F: ApiResponse(400, 提示可选项)
+        F-->>U: toast 提示，状态不变
+    else 合法流转
+        D->>DB: update zk_defect set state='Fixed', assignee, updated_at
+        D->>DB: insert zk_defect_history(Accepted -> Fixed, operator, comment)
+        D-->>C: void
+        C-->>F: ApiResponse(0)
+        F-->>U: 缺陷卡片刷新为新状态与新的可流转集合
+    end
+
+    Note over SM: 状态机常量表：<br/>Open -> Accepted/Fixed/Rejected/Deferred/Closed<br/>Accepted -> Fixed/Rejected/Deferred<br/>Fixed -> Regression Test/Reopen/Closed<br/>Regression Test -> Closed/Reopen<br/>Reopen -> Accepted/Fixed/Closed<br/>Rejected/Deferred -> Open/Closed<br/>Closed -> Reopen
